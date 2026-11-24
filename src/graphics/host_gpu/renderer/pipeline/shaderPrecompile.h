@@ -210,10 +210,11 @@ public:
 
 private:
 	[[nodiscard]] static uint64_t Entry(uint64_t key, bool graphics);
-	void WriteLocked(uint64_t cache_payload_bytes) const;
+	void Write(uint64_t cache_payload_bytes) const;
 
 	std::filesystem::path        m_path;
 	std::string                  m_signature; // the driver cache's (DriverCacheSignature)
+	std::mutex                   m_commit_mutex; // serializes writers, including the file replacement
 	mutable std::mutex           m_mutex;
 	std::unordered_set<uint64_t> m_saved;  // in the list file, so in the saved driver cache (PruneMode: of this build)
 	std::unordered_set<uint64_t> m_marked; // created since the last TakeMarked

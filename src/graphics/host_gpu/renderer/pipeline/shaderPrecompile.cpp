@@ -3224,26 +3224,38 @@ std::vector<uint64_t> PrecompileWarmList::TakeMarked() {
 }
 
 void PrecompileWarmList::Commit(std::vector<uint64_t> entries, bool written, uint64_t cache_payload_bytes) {
-	std::lock_guard lock(m_mutex);
+	static const bool release_before_write = [] {
+		const char* value = std::getenv("KYTY_PIPELINE_CACHE_WARM_UNLOCK");
+		return value != nullptr && value[0] == '1' && value[1] == '\0';
+	}();
+	std::lock_guard writer(m_commit_mutex);
+	std::unique_lock lock(m_mutex);
 	if (!written) {
 		m_marked.insert(entries.begin(), entries.end());
 		return;
 	}
 	m_saved.insert(entries.begin(), entries.end());
-	// Rewritten at every save: the payload size it records is the check against a driver cache started again.
-	WriteLocked(cache_payload_bytes);
+	const auto verify_lookups = m_verify_lookups;
+	const auto verify_hits = m_verify_hits;
+	if (release_before_write) {
+		// Commit is the only writer of m_saved after construction. Mark and Contains
+		// can read it while this writer serializes it. The build sections are immutable.
+		lock.unlock();
+	}
+	// The payload size ties the warm list to the saved driver cache.
+	Write(cache_payload_bytes);
 	if (PruneMode() == 2) {
 		std::fprintf(stderr,
 		             "SHADER_PRECOMPILE_WARM_PRUNE verify lookups=%llu hits_on_other_builds=%llu other_entries=%zu "
 		             "(hits must be 0)\n",
-		             static_cast<unsigned long long>(m_verify_lookups), static_cast<unsigned long long>(m_verify_hits),
+		             static_cast<unsigned long long>(verify_lookups), static_cast<unsigned long long>(verify_hits),
 		             m_verify_other.size());
 		std::fflush(stderr);
 	}
 }
 
 // Into a temporary file that replaces the list.
-void PrecompileWarmList::WriteLocked(uint64_t cache_payload_bytes) const {
+void PrecompileWarmList::Write(uint64_t cache_payload_bytes) const {
 	std::vector<uint8_t> bytes;
 	const auto           put = [&](const void* data, size_t size) {
 		const auto* begin = static_cast<const uint8_t*>(data);
